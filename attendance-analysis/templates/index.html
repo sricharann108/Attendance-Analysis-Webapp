@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attendance Analysis</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  body{font-family:Arial,sans-serif;max-width:900px;margin:20px auto;padding:0 12px;color:#222}
+  .cards{display:flex;flex-wrap:wrap;gap:10px}
+  .card{flex:1;min-width:120px;background:#f3f4f6;padding:10px;border-radius:8px;text-align:center}
+  .card b{display:block;font-size:20px}
+  table{width:100%;border-collapse:collapse;margin-top:10px}
+  th,td{padding:6px;border-bottom:1px solid #ddd;text-align:left}
+  .risk{color:#c0392b;font-weight:bold}
+  .box{margin:16px 0}
+</style>
+</head>
+<body>
+<h1>Attendance Analysis</h1>
+<p>Uses mean, std deviation, z-score, correlation and linear regression.</p>
+
+<div class="box">
+  <input type="file" id="file" accept=".csv">
+  <button onclick="upload()">Analyze my CSV</button>
+  <small>(columns: name, attendance, marks)</small>
+</div>
+
+<div class="cards" id="cards"></div>
+<div class="box"><canvas id="chart" height="120"></canvas></div>
+
+<div class="box">
+  <h3>Predict marks</h3>
+  Attendance %: <input type="number" id="att" min="0" max="100" value="80">
+  <button onclick="predict()">Predict</button>
+  <b id="out"></b>
+</div>
+
+<table>
+  <thead><tr><th>Name</th><th>Attendance</th><th>Marks</th><th>Z-score</th><th>Status</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script>
+let reg = null, chart = null;
+
+async function load(opts) {
+  const res = await fetch("/api/analysis", opts);
+  const d = await res.json();
+  if (d.error) { alert(d.error); return; }
+  reg = d.regression;
+  const s = d.stats;
+  document.getElementById("cards").innerHTML = [
+    ["Students", s.count], ["Mean %", s.mean], ["Median %", s.median],
+    ["Std Dev", s.std], ["Correlation (r)", d.correlation], ["R²", reg.r2]
+  ].map(([k, v]) => `<div class="card">${k}<b>${v}</b></div>`).join("");
+
+  document.getElementById("rows").innerHTML = d.students.map(x =>
+    `<tr><td>${x.name}</td><td>${x.attendance}</td><td>${x.marks}</td><td>${x.z_score}</td>
+     <td class="${x.at_risk ? "risk" : ""}">${x.at_risk ? "At risk" : "OK"}</td></tr>`).join("");
+
+  const pts = d.students.map(x => ({x: x.attendance, y: x.marks}));
+  const xs = pts.map(p => p.x), lo = Math.min(...xs), hi = Math.max(...xs);
+  const line = [lo, hi].map(x => ({x, y: reg.slope * x + reg.intercept}));
+  if (chart) chart.destroy();
+  chart = new Chart(document.getElementById("chart"), {
+    data: { datasets: [
+      {type: "scatter", label: "Students", data: pts},
+      {type: "line", label: `Regression: marks = ${reg.slope}·att + ${reg.intercept}`, data: line, pointRadius: 0}
+    ]},
+    options: { scales: { x: {title: {display: true, text: "Attendance %"}}, y: {title: {display: true, text: "Marks"}} } }
+  });
+}
+
+function upload() {
+  const f = document.getElementById("file").files[0];
+  if (!f) return alert("Choose a CSV first");
+  const fd = new FormData(); fd.append("file", f);
+  load({method: "POST", body: fd});
+}
+
+function predict() {
+  const a = parseFloat(document.getElementById("att").value);
+  const m = Math.max(0, Math.min(100, reg.slope * a + reg.intercept));
+  document.getElementById("out").textContent = ` Predicted marks: ${m.toFixed(1)}`;
+}
+
+load();
+</script>
+</body>
+</html>
